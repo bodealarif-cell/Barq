@@ -45,11 +45,14 @@ import sa.barq.app.ui.BarqTheme
 import sa.barq.app.ui.DeviceMedia
 import sa.barq.app.ui.HomeScreen
 import sa.barq.app.ui.InkBackdrop
+import sa.barq.app.background.BarqService
+import sa.barq.app.background.Notifier
 import sa.barq.app.lan.LanEngine
 import sa.barq.app.lan.LanLinks
 import sa.barq.app.lan.Peer
 import sa.barq.app.ui.InstallLockedDialog
 import sa.barq.app.ui.PcScreen
+import sa.barq.app.ui.ShareTargetDialog
 import sa.barq.app.ui.InstalledApp
 import sa.barq.app.ui.ReceivedScreen
 import sa.barq.app.ui.SendCategory
@@ -110,6 +113,12 @@ class MainActivity : ComponentActivity() {
         }
 
     private lateinit var lan: LanEngine
+
+    // مشاركة من تطبيق آخر: الملفات المنتظرة واختيار الوجهة
+    private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
+    private var showShareTarget by mutableStateOf(false)
+    private val notifPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private var pcTarget: Peer? = null
 
     /** اختيار ملفات لإرسالها إلى حاسوب/جهاز على الشبكة المحلية. */
@@ -184,7 +193,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openCategoryPicker(category: SendCategory) {
         val mimeTypes = when (category) {
-            SendCategory.APPS -> return
+            SendCategory.APPS, SendCategory.IMAGES -> return
             SendCategory.VIDEOS -> arrayOf("video/*")
             SendCategory.FILES -> arrayOf("*/*")
             SendCategory.PACKAGES -> arrayOf(APK_MIME_TYPE, "application/octet-stream")
@@ -196,14 +205,17 @@ class MainActivity : ComponentActivity() {
 
     private fun selectSendCategory(category: SendCategory) {
         sendCategory = category
-        if (category != SendCategory.VIDEOS && category != SendCategory.AUDIO) {
+        if (category != SendCategory.VIDEOS && category != SendCategory.AUDIO && category != SendCategory.IMAGES) {
             availableMedia = emptyList()
             loadingMedia = false
             return
         }
         val permission = if (Build.VERSION.SDK_INT >= 33) {
-            if (category == SendCategory.VIDEOS) Manifest.permission.READ_MEDIA_VIDEO
-            else Manifest.permission.READ_MEDIA_AUDIO
+            when (category) {
+                SendCategory.VIDEOS -> Manifest.permission.READ_MEDIA_VIDEO
+                SendCategory.IMAGES -> Manifest.permission.READ_MEDIA_IMAGES
+                else -> Manifest.permission.READ_MEDIA_AUDIO
+            }
         } else {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
@@ -219,10 +231,10 @@ class MainActivity : ComponentActivity() {
         Thread {
             val media = mutableListOf<DeviceMedia>()
             try {
-                val collection = if (category == SendCategory.VIDEOS) {
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                } else {
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                val collection = when (category) {
+                    SendCategory.VIDEOS -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    SendCategory.IMAGES -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    else -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                 }
                 val projection = arrayOf(
                     MediaStore.MediaColumns._ID,
@@ -365,6 +377,81 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** نطلب إذن الإشعارات مرة واحدة فقط (أندرويد 13+). */
+    private fun askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33 || Notifier.canNotify(this)) return
+        val prefs = getSharedPreferences("barq_preferences", MODE_PRIVATE)
+        if (prefs.getBoolean("asked_notifications", false)) return
+        prefs.edit().putBoolean("asked_notifications", true).apply()
+        notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    /** يفتح الشاشة المناسبة عند الضغط على إشعار. */
+    private fun openTarget(target: String) {
+        screen = when (target) {
+            Notifier.OPEN_RECEIVED -> Screen.RECEIVED
+            Notifier.OPEN_PC -> if (lan.running) Screen.PC else Screen.HOME
+            Notifier.OPEN_TRANSFER -> if (engine.isActive) Screen.TRANSFER else Screen.HOME
+            else -> Screen.HOME
+        }
+    }
+
+    /** نص مشارك (رابط أو كلام) نحفظه كملف .txt ليُرسل مثل أي ملف. */
+    private fun textAsFile(text: String): Uri? = try {
+        val dir = File(cacheDir, "share").apply { mkdirs() }
+        val f = File(dir, "نص مشارك.txt")
+        f.writeText(text)
+        FileProvider.getUriForFile(this, "$packageName.files", f)
+    } catch (_: IOException) { null }
+
+    @Suppress("DEPRECATION")
+    private fun extractSharedUris(i: Intent): List<Uri> {
+        val out = LinkedHashSet<Uri>()
+        if (i.action == Intent.ACTION_SEND) {
+            val u: Uri? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            else i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (u != null) out.add(u)
+        } else {
+            val list: List<Uri>? = if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            else i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            if (list != null) out.addAll(list)
+        }
+        i.clipData?.let { cd ->
+            for (k in 0 until cd.itemCount) cd.getItemAt(k).uri?.let { out.add(it) }
+        }
+        if (out.isEmpty()) {
+            val text = i.getStringExtra(Intent.EXTRA_TEXT)
+            if (!text.isNullOrBlank()) textAsFile(text)?.let { out.add(it) }
+        }
+        return out.toList()
+    }
+
+    /** نية واردة: ضغطة إشعار، أو مشاركة من تطبيق آخر. */
+    private fun handleIntent(i: Intent?) {
+        if (i == null) return
+        val target = i.getStringExtra(Notifier.EXTRA_OPEN)
+        if (target != null) {
+            i.removeExtra(Notifier.EXTRA_OPEN)
+            openTarget(target)
+            return
+        }
+        if (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE) {
+            val uris = extractSharedUris(i)
+            i.action = null
+            if (uris.isNotEmpty()) {
+                sharedUris = uris
+                showShareTarget = true
+                if (screen == Screen.WELCOME) screen = Screen.HOME
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
     private fun openPc() {
         lan.start(displayName)
         screen = Screen.PC
@@ -372,6 +459,7 @@ class MainActivity : ComponentActivity() {
 
     private fun leavePc() {
         lan.stop()
+        sharedUris = emptyList()
         screen = Screen.HOME
     }
 
@@ -411,11 +499,25 @@ class MainActivity : ComponentActivity() {
         )
         displayName = getSharedPreferences("barq_preferences", MODE_PRIVATE)
             .getString("display_name", "").orEmpty()
-        engine = BarqEngine(this)
-        lan = LanEngine(this)
+        val barq = application as BarqApp
+        engine = barq.engine
+        lan = barq.lan
         engine.updateDisplayName(displayName)
-        ContextCompat.registerReceiver(this, engine.receiver, engine.filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        if (savedInstanceState == null) {
+            // الخدمة أبقت النقل حياً والشاشة أُعيد فتحها: نرجع إلى شاشته بدل الترحيب
+            screen = when {
+                engine.isActive -> Screen.TRANSFER
+                lan.running -> Screen.PC
+                else -> screen
+            }
+            handleIntent(intent)
+        }
         setContent {
+            // الخدمة الأمامية: تُبقي النقل والاستقبال شغّالين عند الخروج من التطبيق
+            LaunchedEffect(screen) {
+                if (screen == Screen.TRANSFER || screen == Screen.PC) BarqService.start(this@MainActivity)
+                if (screen == Screen.HOME) askNotificationsOnce()
+            }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 BarqTheme {
                     InkBackdrop {
@@ -482,7 +584,16 @@ class MainActivity : ComponentActivity() {
                                         PcScreen(
                                             lan = lan,
                                             onBack = { leavePc() },
-                                            onPick = { peer -> pcTarget = peer; pcPicker.launch(arrayOf("*/*")) },
+                                            onPick = { peer ->
+                                                if (sharedUris.isNotEmpty()) {
+                                                    lan.send(peer, sharedUris)
+                                                    sharedUris = emptyList()
+                                                } else {
+                                                    pcTarget = peer
+                                                    pcPicker.launch(arrayOf("*/*"))
+                                                }
+                                            },
+                                            shareCount = sharedUris.size,
                                             onShareDesktop = { shareDesktopApp() },
                                             onOpenReceived = { lan.stop(); screen = Screen.RECEIVED }
                                         )
@@ -506,6 +617,26 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
                                 }
+                            }
+                            if (showShareTarget) {
+                                ShareTargetDialog(
+                                    count = sharedUris.size,
+                                    onPhone = {
+                                        showShareTarget = false
+                                        if (engine.isActive && engine.connected && !engine.done && !engine.failed) {
+                                            Toast.makeText(this@MainActivity, "فيه نقل شغّال الآن، انتظر حتى ينتهي", Toast.LENGTH_LONG).show()
+                                            sharedUris = emptyList()
+                                        } else {
+                                            withPerms {
+                                                engine.begin(Mode.SEND, sharedUris, displayName)
+                                                sharedUris = emptyList()
+                                                screen = Screen.TRANSFER
+                                            }
+                                        }
+                                    },
+                                    onPc = { showShareTarget = false; openPc() },
+                                    onCancel = { showShareTarget = false; sharedUris = emptyList() }
+                                )
                             }
                             if (showInstallLocked) {
                                 InstallLockedDialog(
@@ -640,10 +771,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // المحركان يعيشان مع التطبيق؛ لا نوقفهما عند إغلاق الشاشة ليكمل النقل في الخلفية.
+    // الإيقاف يتم من داخل التطبيق (رجوع) أو من زر "إيقاف برق" في الإشعار.
     override fun onDestroy() {
-        if (::lan.isInitialized) lan.stop()
-        unregisterReceiver(engine.receiver)
-        engine.stop()
         super.onDestroy()
     }
 }

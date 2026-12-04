@@ -49,6 +49,9 @@ class BarqEngine(private val ctx: Context) {
     @Volatile private var generation = 0
     @Volatile private var active = false
 
+    /** هل هناك استقبال/إرسال شغّال الآن؟ (تقرأه خدمة الخلفية). */
+    val isActive: Boolean get() = active
+
     val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {

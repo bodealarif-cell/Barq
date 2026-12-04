@@ -24,6 +24,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
@@ -471,4 +473,34 @@ fun PcButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         modifier.size(44.dp).clip(shape).border(1.dp, BarqColors.Volt.copy(alpha = 0.55f), shape).barqClickable(onClick),
         contentAlignment = Alignment.Center
     ) { BarqIconView(BarqIcon.PC, BarqColors.Volt, 22.dp) }
+}
+
+
+private val photoThumbs = android.util.LruCache<String, androidx.compose.ui.graphics.ImageBitmap>(300)
+
+/** خلية صورة في شبكة المعرض: صورة مصغّرة مربّعة + علامة اختيار بشكل برق. */
+@Composable
+fun PhotoCell(uri: android.net.Uri, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val key = uri.toString()
+    val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = photoThumbs.get(key), key) {
+        if (value == null) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    val bmp = context.contentResolver.loadThumbnail(uri, AndroidSize(256, 256), null).asImageBitmap()
+                    photoThumbs.put(key, bmp)
+                    bmp
+                } catch (_: Exception) { null }
+            }
+        }
+    }
+    val shape = SlashShape(10.dp)
+    Box(modifier.aspectRatio(1f).clip(shape).background(BarqColors.Surface2).barqClickable(onClick)) {
+        thumb?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        if (selected) {
+            Box(Modifier.fillMaxSize().background(BarqColors.Volt.copy(alpha = 0.28f)))
+            Box(Modifier.fillMaxSize().border(2.dp, BarqColors.Volt, shape))
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { SelectMark(true) }
+        }
+    }
 }
