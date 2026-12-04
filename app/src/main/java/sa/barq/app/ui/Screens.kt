@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -66,6 +69,7 @@ data class DeviceMedia(val uri: Uri, val name: String, val size: Long)
 
 enum class SendCategory(val title: String) {
     APPS("تطبيقات"),
+    IMAGES("الصور"),
     VIDEOS("فيديوهات"),
     FILES("ملفات"),
     PACKAGES("حزم"),
@@ -338,6 +342,26 @@ fun SendPickerScreen(
                     else -> LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(shown, key = { it.packageName }) { app ->
                             AppPickRow(app, app.packageName in selectedApps) { onToggleApp(app) }
+                        }
+                    }
+                }
+            }
+            SendCategory.IMAGES -> {
+                when {
+                    loadingMedia -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        BText("نجهز صورك…", BarqType.Body, BarqColors.Mute)
+                    }
+                    media.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        BText("ما لقينا صور، أو لم تسمح لبرق بالوصول إلى الصور", BarqType.Body, BarqColors.Mute)
+                    }
+                    else -> LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        gridItems(media, key = { it.uri }) { item ->
+                            PhotoCell(item.uri, item.uri in selectedMedia, { onToggleMedia(item) })
                         }
                     }
                 }

@@ -91,7 +91,8 @@ fun PcScreen(
     onBack: () -> Unit,
     onPick: (Peer) -> Unit,
     onShareDesktop: () -> Unit,
-    onOpenReceived: () -> Unit
+    onOpenReceived: () -> Unit,
+    shareCount: Int = 0
 ) {
     val haptic = LocalHapticFeedback.current
     val view = LocalView.current
@@ -202,6 +203,9 @@ fun PcScreen(
                     TextAction("تحديث", accent, { lan.refresh() }, icon = BarqIcon.REFRESH)
                 }
                 Spacer(Modifier.height(12.dp))
+                if (shareCount > 0) {
+                    BText("اختر الحاسوب لإرسال $shareCount ملف", BarqType.Subtitle, accent, Modifier.padding(bottom = 10.dp))
+                }
                 if (lan.peers.isEmpty()) {
                     BText(
                         "افتح برنامج برق على الحاسوب وتأكد أن الجهازين على نفس الشبكة (Wi-Fi أو نقطة اتصال جوالك). لا يوجد البرنامج عندك؟ شاركه لحاسوبك من الزر بالأسفل.",
