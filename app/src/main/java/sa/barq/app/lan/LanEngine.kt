@@ -109,6 +109,35 @@ class LanEngine(context: Context) {
 
     fun refresh() { discovery?.probe() }
 
+    /**
+     * يتصل بحاسوب من رمز QR (barq://c?v=1&i=<id>&h=<ip,ip>&p=<port>): يجرّب عناوينه، يثبّته في القائمة،
+     * ويُعلمه بوجودنا ليظهر الجوال عنده فوراً. [done] تُستدعى على الخيط الرئيسي (null = فشل).
+     */
+    fun connectByQr(text: String, done: (Peer?) -> Unit) {
+        val u = try { Uri.parse(text.trim()) } catch (_: Exception) { null }
+        val hosts = (u?.getQueryParameter("h") ?: "").split(',').filter { it.isNotBlank() }
+        val port = u?.getQueryParameter("p")?.toIntOrNull() ?: 0
+        val id = u?.getQueryParameter("i").orEmpty()
+        if (u == null || u.scheme != "barq" || hosts.isEmpty() || port !in 1..65535) { main.post { done(null) }; return }
+        Thread({
+            var found: Peer? = null
+            for (h in hosts) {
+                try {
+                    java.net.Socket().use { it.connect(java.net.InetSocketAddress(h, port), 1500) }
+                    found = Peer(id.ifBlank { "qr-$h" }, "الحاسوب", "windows", h, port)
+                    break
+                } catch (_: Exception) { }
+            }
+            found?.let { p ->
+                book.pin(p)
+                val udp = java.net.InetSocketAddress(p.host, LanProtocol.DISCOVERY_PORT)
+                discovery?.announceTo(udp)
+                discovery?.probeTo(udp)
+            }
+            main.post { peers = book.snapshot(); done(found) }
+        }, "barq-lan-qr").start()
+    }
+
     fun dismiss() { if (phase != LanPhase.ACTIVE) phase = LanPhase.IDLE }
 
     fun cancel() { session?.cancel(); receiver?.cancelActive() }

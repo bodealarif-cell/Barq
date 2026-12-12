@@ -152,13 +152,16 @@ object LanPayload {
 /** قائمة الأجهزة المرئية الآن؛ يسقط الجهاز إذا لم يُسمع منه خلال [ttlMs]. */
 class PeerBook(private val ttlMs: Long = 7000L, private val clock: () -> Long = { System.currentTimeMillis() }) {
     private val map = LinkedHashMap<String, Pair<Peer, Long>>()
+    private val pinned = HashSet<String>()
     @Synchronized fun seen(p: Peer) { map[p.id] = p to clock() }
+    /** جهاز ربطناه بـ QR: لا يسقط بانتهاء المهلة. */
+    @Synchronized fun pin(p: Peer) { pinned.add(p.id); map[p.id] = p to clock() }
     @Synchronized fun snapshot(): List<Peer> {
         val now = clock()
-        map.entries.removeAll { now - it.value.second > ttlMs }
+        map.entries.removeAll { it.key !in pinned && now - it.value.second > ttlMs }
         return map.values.map { it.first }.sortedBy { it.name.lowercase() }
     }
-    @Synchronized fun clear() = map.clear()
+    @Synchronized fun clear() { map.clear(); pinned.clear() }
 }
 
 /** اكتشاف الأجهزة على نفس الشبكة بدون إنترنت. */

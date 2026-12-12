@@ -47,6 +47,8 @@ import sa.barq.app.ui.HomeScreen
 import sa.barq.app.ui.InkBackdrop
 import sa.barq.app.background.BarqService
 import sa.barq.app.background.Notifier
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import sa.barq.app.lan.LanEngine
 import sa.barq.app.lan.LanLinks
 import sa.barq.app.lan.Peer
@@ -120,6 +122,37 @@ class MainActivity : ComponentActivity() {
     private val notifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private var pcTarget: Peer? = null
+
+    /** مسح رمز QR الظاهر على الحاسوب ثم الاتصال به مباشرة. */
+    private val qrScanner = registerForActivityResult(ScanContract()) { result ->
+        val text = result.contents
+        if (text != null) {
+            lan.connectByQr(text) { peer ->
+                if (peer == null) {
+                    Toast.makeText(this, "هذا الرمز ليس من برق، أو تعذّر الوصول للحاسوب. تأكد أنهما على نفس الشبكة", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "تم الاتصال بالحاسوب", Toast.LENGTH_SHORT).show()
+                    if (sharedUris.isNotEmpty()) {
+                        lan.send(peer, sharedUris)
+                        sharedUris = emptyList()
+                    } else {
+                        pcTarget = peer
+                        pcPicker.launch(arrayOf("*/*"))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scanQr() {
+        qrScanner.launch(
+            ScanOptions()
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("وجّه الكاميرا إلى رمز QR على شاشة الحاسوب")
+                .setBeepEnabled(false)
+                .setOrientationLocked(false)
+        )
+    }
 
     /** اختيار ملفات لإرسالها إلى حاسوب/جهاز على الشبكة المحلية. */
     private val pcPicker =
@@ -594,6 +627,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             },
                                             shareCount = sharedUris.size,
+                                            onScan = { scanQr() },
                                             onShareDesktop = { shareDesktopApp() },
                                             onOpenReceived = { lan.stop(); screen = Screen.RECEIVED }
                                         )

@@ -2,6 +2,10 @@ name: Build Barq APK
 on:
   push:
   workflow_dispatch:
+
+permissions:
+  contents: write   # لازم لنشر الإصدار
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,3 +25,17 @@ jobs:
         with:
           name: Barq-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      # نشر رابط تحميل مباشر: فقط من الفرع الرئيسي أو عند التشغيل اليدوي
+      - name: Publish download link (Release)
+        if: github.ref_name == github.event.repository.default_branch || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Barq.apk
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest Barq.apk \
+            --title "Barq (آخر نسخة)" \
+            --notes "تم البناء من الإيداع ${GITHUB_SHA::7}" \
+            --target "$GITHUB_SHA" \
+            --latest

@@ -92,7 +92,8 @@ fun PcScreen(
     onPick: (Peer) -> Unit,
     onShareDesktop: () -> Unit,
     onOpenReceived: () -> Unit,
-    shareCount: Int = 0
+    shareCount: Int = 0,
+    onScan: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     val view = LocalView.current
@@ -190,6 +191,8 @@ fun PcScreen(
                 Spacer(Modifier.height(16.dp))
             }
             LanPhase.IDLE -> {
+                SlashButton("مسح رمز QR من الحاسوب", onScan, height = 52.dp)
+                Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Radar(accent, Modifier.size(96.dp)) { BoltMark(30.dp, tile = accent) }
                     Spacer(Modifier.width(14.dp))
