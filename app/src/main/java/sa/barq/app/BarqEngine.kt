@@ -199,6 +199,17 @@ class BarqEngine(private val ctx: Context) {
         return Meta(u, n, sz)
     }
 
+    /** اسم ملف آمن على أندرويد: بلا مسارات ولا محارف ممنوعة ولا اسم فارغ. */
+    private fun safeName(raw: String): String {
+        var n = raw.substringAfterLast('/').substringAfterLast('\\')
+        n = n.filter { !it.isISOControl() && it !in "<>:\"|?*" }.trim().trim('.')
+        if (n.length > 150) {
+            val ext = n.substringAfterLast('.', "")
+            n = if (ext.isNotEmpty() && ext.length <= 10) n.take(140) + "." + ext else n.take(150)
+        }
+        return n.ifBlank { "ملف برق" }
+    }
+
     private fun send(s: Socket, files: List<Uri>, transferGeneration: Int) {
         val list = files.map { meta(it) }
         val total = if (list.any { it.size < 0L }) -1L else list.sumOf { it.size }.coerceAtLeast(1)
@@ -235,21 +246,33 @@ class BarqEngine(private val ctx: Context) {
         var got = 0L; val t0 = System.nanoTime()
         repeat(n) {
             if (!isCurrent(transferGeneration)) return
-            val name = inp.readUTF(); val size = inp.readLong()
+            val name = safeName(inp.readUTF()); val size = inp.readLong()
             if (size < -1L) throw IOException("Invalid file size")
             currentFile = name
+            // IS_PENDING: الملف لا يظهر مكتملاً في التنزيلات قبل وصول آخره
             val v = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name.substringAfterLast('/').substringAfterLast('\\'))
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.RELATIVE_PATH, "Download/Barq")
+                put(MediaStore.Downloads.IS_PENDING, 1)
             }
-            val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+            val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
+                ?: throw IOException("تعذّر إنشاء الملف في التنزيلات")
             var fileBytes = 0L
-            ctx.contentResolver.openOutputStream(uri)!!.use { out ->
-                TransferPayload.read(inp, out, size) { k ->
+            try {
+                val out = ctx.contentResolver.openOutputStream(uri)
+                    ?: throw IOException("تعذّر الكتابة في التنزيلات")
+                out.use { TransferPayload.read(inp, it, size) { k ->
                     got += k
                     fileBytes += k
                     tick(got, total, t0, transferGeneration)
-                }
+                } }
+                ctx.contentResolver.update(
+                    uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null
+                )
+            } catch (e: Exception) {
+                // انقطع النقل: لا نترك ملفاً ناقصاً يبدو مكتملاً في التنزيلات
+                try { ctx.contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+                throw e
             }
             transferItems = transferItems + TransferItem(uri, name, if (size >= 0L) size else fileBytes, transferStartedAt)
         }
