@@ -22,6 +22,9 @@ import java.util.concurrent.TimeUnit
 
 enum class LanPhase { IDLE, ACTIVE, DONE, FAILED, CANCELLED }
 
+/** حالة الاقتران برمز QR — تُعرض للمستخدم بدل رسالة واحدة مبهمة. */
+enum class PairPhase { IDLE, CONNECTING, PAIRED, FAILED }
+
 /**
  * نقل الملفات بين الجوال والحاسوب (أو جوال آخر) عبر الشبكة المحلية: بدون إنترنت ولا استهلاك باقة.
  * الجهاز يظهر للآخرين ويستقبل ما دامت شاشة الحاسوب مفتوحة ([start] ... [stop]).
@@ -45,6 +48,9 @@ class LanEngine(context: Context) {
     var error by mutableStateOf(""); private set
     var selfName by mutableStateOf(""); private set
     var running by mutableStateOf(false); private set
+    var pairPhase by mutableStateOf(PairPhase.IDLE); private set
+    var pairNote by mutableStateOf(""); private set
+    var pairedPeer by mutableStateOf<Peer?>(null); private set
 
     private val book = PeerBook()
     private var discovery: LanDiscovery? = null
@@ -52,6 +58,8 @@ class LanEngine(context: Context) {
     private var session: LanSendSession? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private val decisions = LinkedBlockingQueue<Boolean>()
+    /** ردود "HERE" من الأجهزة — يستخدمها الاقتران ليتأكد أنه كلّم برق فعلاً ويعرف اسم الجهاز. */
+    private val hereQueue = LinkedBlockingQueue<Peer>()
     private var ticks = 0
     private val samples = ArrayDeque<Pair<Long, Long>>()
     private var selfId = ""
@@ -82,7 +90,11 @@ class LanEngine(context: Context) {
         val rx = LanReceiver(receiverHandler())
         val port = try { rx.start() } catch (e: Exception) { error = "تعذّر تشغيل الاستقبال: ${e.message}"; 0 }
         receiver = rx
-        val d = LanDiscovery(selfId, selfName, "android") { p -> book.seen(p) }
+        val d = LanDiscovery(selfId, selfName, "android") { p ->
+            book.seen(p)
+            if (hereQueue.size > 16) hereQueue.clear()
+            hereQueue.offer(p)
+        }
         d.listeningPort = port
         d.start()
         d.probe()
@@ -105,37 +117,89 @@ class LanEngine(context: Context) {
         multicastLock = null
         book.clear(); peers = emptyList(); incoming = null
         phase = LanPhase.IDLE
+        hereQueue.clear(); pairedPeer = null; pairNote = ""; pairPhase = PairPhase.IDLE
     }
 
     fun refresh() { discovery?.probe() }
 
     /**
-     * يتصل بحاسوب من رمز QR (barq://c?v=1&i=<id>&h=<ip,ip>&p=<port>): يجرّب عناوينه، يثبّته في القائمة،
-     * ويُعلمه بوجودنا ليظهر الجوال عنده فوراً. [done] تُستدعى على الخيط الرئيسي (null = فشل).
+     * يتصل بحاسوب من رمز QR (barq://c?v=1&i=<id>&h=<ip,ip>&p=<port>):
+     * 1) يتحقق من صيغة الرمز، 2) يجرّب منفذ النقل على كل عنوان،
+     * 3) يسأل الجهاز نفسه ببروتوكول برق (UDP PROBE → HERE) فيتأكد أنه برق ويعرف اسمه ومنفذه الحقيقي،
+     * 4) يثبّته في القائمة ويُعلمه بوجودنا ليظهر الجوال عنده فوراً.
+     * [done] تُستدعى على الخيط الرئيسي، والحالة تظهر في [pairPhase] و[pairNote].
      */
-    fun connectByQr(text: String, done: (Peer?) -> Unit) {
-        val u = try { Uri.parse(text.trim()) } catch (_: Exception) { null }
-        val hosts = (u?.getQueryParameter("h") ?: "").split(',').filter { it.isNotBlank() }
-        val port = u?.getQueryParameter("p")?.toIntOrNull() ?: 0
-        val id = u?.getQueryParameter("i").orEmpty()
-        if (u == null || u.scheme != "barq" || hosts.isEmpty() || port !in 1..65535) { main.post { done(null) }; return }
+    fun connectByQr(text: String, done: (PairResult) -> Unit = {}) {
+        val target = QrPair.parse(text)
+        if (target == null) {
+            pairPhase = PairPhase.FAILED
+            pairNote = "الرمز مقروء، لكنه ليس رمز اقتران من برنامج برق على الحاسوب."
+            main.post { done(PairResult.Failed(PairResult.Reason.BAD_CODE)) }
+            return
+        }
+        pairPhase = PairPhase.CONNECTING
+        pairNote = "جارٍ الاتصال بالحاسوب…"
+        pairedPeer = null
+        if (!running) start(selfName)
         Thread({
-            var found: Peer? = null
-            for (h in hosts) {
-                try {
-                    java.net.Socket().use { it.connect(java.net.InetSocketAddress(h, port), 1500) }
-                    found = Peer(id.ifBlank { "qr-$h" }, "الحاسوب", "windows", h, port)
-                    break
-                } catch (_: Exception) { }
+            val host = reachableHost(target)
+            val confirmed = askIdentity(target, if (host == null) 900 else 1200)
+            val peer = confirmed ?: host?.let {
+                Peer(target.id.ifBlank { "qr-$it" }, "الحاسوب", "windows", it, target.port)
             }
-            found?.let { p ->
-                book.pin(p)
-                val udp = java.net.InetSocketAddress(p.host, LanProtocol.DISCOVERY_PORT)
+            val result: PairResult = if (peer == null) {
+                PairResult.Failed(PairResult.Reason.UNREACHABLE)
+            } else {
+                book.pin(peer)
+                val udp = java.net.InetSocketAddress(peer.host, LanProtocol.DISCOVERY_PORT)
                 discovery?.announceTo(udp)
                 discovery?.probeTo(udp)
+                PairResult.Ok(peer, confirmed != null)
             }
-            main.post { peers = book.snapshot(); done(found) }
+            main.post {
+                pairedPeer = (result as? PairResult.Ok)?.peer
+                pairPhase = if (result is PairResult.Ok) PairPhase.PAIRED else PairPhase.FAILED
+                pairNote = when {
+                    result is PairResult.Ok && result.confirmed ->
+                        "تم الاقتران مع ${result.peer.name} — الحاسوب شايف جوالك الآن."
+                    result is PairResult.Ok ->
+                        "وصلنا لمنفذ الحاسوب ${result.peer.host}، لكنه ما ردّ على نداء برق. لو ما اشتغل الإرسال، اسمح لبرق في جدار الحماية."
+                    else ->
+                        "الرمز صحيح، لكن ما قدرنا نوصل للحاسوب ${target.hosts.first()}. تأكد أن الجهازين على نفس الشبكة، وأن برق مفتوح على الحاسوب، وأن جدار الحماية يسمح له."
+                }
+                peers = book.snapshot()
+                done(result)
+            }
         }, "barq-lan-qr").start()
+    }
+
+    /** أول عنوان في الرمز يقبل اتصال TCP على منفذ النقل. */
+    private fun reachableHost(t: PairTarget): String? {
+        for (h in t.hosts) {
+            try {
+                java.net.Socket().use { it.connect(java.net.InetSocketAddress(h, t.port), 1800) }
+                return h
+            } catch (_: Exception) { }
+        }
+        return null
+    }
+
+    /**
+     * يبث "من هناك؟" لعناوين الرمز وينتظر "HERE": لا يرد إلا برنامج برق يستقبل الآن،
+     * ويرد باسمه ومنفذه الحقيقي. يرجع الجهاز المؤكَّد أو null.
+     */
+    private fun askIdentity(t: PairTarget, waitMs: Long): Peer? {
+        val d = discovery ?: return null
+        hereQueue.clear()
+        val deadline = System.currentTimeMillis() + waitMs
+        while (System.currentTimeMillis() < deadline) {
+            for (h in t.hosts) d.probeTo(java.net.InetSocketAddress(h, LanProtocol.DISCOVERY_PORT))
+            val p = try { hereQueue.poll(400, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { null } ?: continue
+            val hostOk = p.host in t.hosts
+            val idOk = t.id.isNotBlank() && p.id == t.id
+            if (hostOk || idOk) return Peer(p.id, p.name, p.platform, p.host, p.port)
+        }
+        return null
     }
 
     fun dismiss() { if (phase != LanPhase.ACTIVE) phase = LanPhase.IDLE }

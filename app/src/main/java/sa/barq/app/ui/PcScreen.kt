@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import sa.barq.app.lan.LanEngine
 import sa.barq.app.lan.LanPhase
 import sa.barq.app.lan.Offer
+import sa.barq.app.lan.PairPhase
 import sa.barq.app.lan.Peer
 
 @Composable
@@ -49,6 +50,27 @@ private fun IncomingDialog(offer: Offer, onAccept: () -> Unit, onReject: () -> U
         SlashButton("قبول", onAccept, accent = BarqColors.Arc, height = 52.dp)
         Spacer(Modifier.height(8.dp))
         SlashButton("رفض", onReject, filled = false, height = 48.dp)
+    }
+}
+
+@Composable
+private fun PairStatusRow(phase: PairPhase, note: String) {
+    if (note.isBlank()) return
+    val shape = SlashShape(14.dp)
+    val color = when (phase) {
+        PairPhase.CONNECTING -> BarqColors.Volt
+        PairPhase.PAIRED -> BarqColors.Ok
+        PairPhase.FAILED -> BarqColors.Danger
+        PairPhase.IDLE -> BarqColors.Mute
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(BarqColors.Surface1)
+            .border(1.dp, color.copy(alpha = 0.45f), shape).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(10.dp).clip(SlashShape(3.dp)).background(color))
+        Spacer(Modifier.width(10.dp))
+        BText(note, BarqType.Label, if (phase == PairPhase.FAILED) BarqColors.Bone else color, Modifier.weight(1f))
     }
 }
 
@@ -192,6 +214,10 @@ fun PcScreen(
             }
             LanPhase.IDLE -> {
                 SlashButton("مسح رمز QR من الحاسوب", onScan, height = 52.dp)
+                if (lan.pairPhase != PairPhase.IDLE) {
+                    Spacer(Modifier.height(10.dp))
+                    PairStatusRow(lan.pairPhase, lan.pairNote)
+                }
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Radar(accent, Modifier.size(96.dp)) { BoltMark(30.dp, tile = accent) }

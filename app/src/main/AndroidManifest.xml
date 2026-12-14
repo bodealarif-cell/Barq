@@ -49,6 +49,16 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="*/*"/>
             </intent-filter>
+            <!--
+              رابط اقتران الحاسوب (barq://c?...): يفتحه برق مباشرة من كاميرا الجوال أو أي ماسح QR،
+              فيقترن بالحاسوب بدل أن يبقى الرمز بلا تطبيق يفتحه.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="barq" android:host="c"/>
+            </intent-filter>
         </activity>
         <service
             android:name=".background.BarqService"

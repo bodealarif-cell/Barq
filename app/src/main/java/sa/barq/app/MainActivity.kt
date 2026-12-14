@@ -51,7 +51,9 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import sa.barq.app.lan.LanEngine
 import sa.barq.app.lan.LanLinks
+import sa.barq.app.lan.PairResult
 import sa.barq.app.lan.Peer
+import sa.barq.app.lan.QrPair
 import sa.barq.app.ui.InstallLockedDialog
 import sa.barq.app.ui.PcScreen
 import sa.barq.app.ui.ShareTargetDialog
@@ -126,20 +128,32 @@ class MainActivity : ComponentActivity() {
     /** مسح رمز QR الظاهر على الحاسوب ثم الاتصال به مباشرة. */
     private val qrScanner = registerForActivityResult(ScanContract()) { result ->
         val text = result.contents
-        if (text != null) {
-            lan.connectByQr(text) { peer ->
-                if (peer == null) {
-                    Toast.makeText(this, "هذا الرمز ليس من برق، أو تعذّر الوصول للحاسوب. تأكد أنهما على نفس الشبكة", Toast.LENGTH_LONG).show()
-                } else {
-                    Toast.makeText(this, "تم الاتصال بالحاسوب", Toast.LENGTH_SHORT).show()
+        if (!text.isNullOrBlank()) pairWith(text)
+    }
+
+    /**
+     * اقتران بحاسوب من رمز QR — من ماسح برق أو من رابط barq:// فُتح من كاميرا الجوال.
+     * نتيجة الاقتران نفسها تظهر داخل شاشة الحاسوب (lan.pairPhase).
+     */
+    private fun pairWith(text: String) {
+        lan.connectByQr(text) { r ->
+            when (r) {
+                is PairResult.Ok -> {
+                    Toast.makeText(this, "تم الاتصال بـ${r.peer.name}", Toast.LENGTH_SHORT).show()
                     if (sharedUris.isNotEmpty()) {
-                        lan.send(peer, sharedUris)
+                        lan.send(r.peer, sharedUris)
                         sharedUris = emptyList()
                     } else {
-                        pcTarget = peer
+                        pcTarget = r.peer
                         pcPicker.launch(arrayOf("*/*"))
                     }
                 }
+                is PairResult.Failed -> Toast.makeText(
+                    this,
+                    if (r.reason == PairResult.Reason.BAD_CODE) "الرمز ليس رمز اقتران من برنامج برق على الحاسوب"
+                    else "الرمز صحيح، لكن ما قدرنا نوصل للحاسوب. تأكد أنهما على نفس الشبكة وأن جدار الحماية يسمح لبرق",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
     }
@@ -459,13 +473,22 @@ class MainActivity : ComponentActivity() {
         return out.toList()
     }
 
-    /** نية واردة: ضغطة إشعار، أو مشاركة من تطبيق آخر. */
+    /** نية واردة: ضغطة إشعار، أو مشاركة من تطبيق آخر، أو رابط اقتران barq:// من ماسح QR خارجي. */
     private fun handleIntent(i: Intent?) {
         if (i == null) return
         val target = i.getStringExtra(Notifier.EXTRA_OPEN)
         if (target != null) {
             i.removeExtra(Notifier.EXTRA_OPEN)
             openTarget(target)
+            return
+        }
+        // رمز الاقتران من كاميرا الجوال أو أي ماسح QR: يفتح برق ويقترن بالحاسوب مباشرة
+        val link = i.data
+        if (i.action == Intent.ACTION_VIEW && link != null && QrPair.isPairLink(link.toString())) {
+            val text = link.toString()
+            i.action = null
+            openPc()
+            pairWith(text)
             return
         }
         if (i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE) {
