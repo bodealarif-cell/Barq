@@ -24,25 +24,33 @@ jobs:
         run: gradle testDebugUnitTest
       - run: gradle assembleDebug
 
-      # توقيع الـ APK بمفتاح ثابت (test key خاصة بالمطور) عشان يتثبت على الموبايل
-      # ويتحدّث فوق النسخة القديمة بدل ما تتفك كل مرة.
+      # التوقيع بمفتاح خاص: لا يوجد أي مفتاح داخل الريبو. المفتاح مشفّر في GitHub secrets
+      # (KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD).
       - name: Sign APK (v1 + v2 + v3)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           set -e
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
           echo "build-tools: $BT"
+          KS="$RUNNER_TEMP/barq-release.jks"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
           "$BT/apksigner" sign \
-            --ks keystore/barq-test.jks \
-            --ks-key-alias barq \
-            --ks-pass pass:barqsign2026 \
-            --key-pass pass:barqsign2026 \
+            --ks "$KS" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass pass:"$KS_PASS" \
+            --key-pass pass:"$KEY_PASS" \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
             "$APK"
           echo "== apksigner verify =="
           "$BT/apksigner" verify --verbose --print-certs "$APK"
+          rm -f "$KS"
           echo "== badging =="
           if [ -x "$BT/aapt2" ]; then "$BT/aapt2" dump badging "$APK" > /tmp/badging.txt; else "$BT/aapt" dump badging "$APK" > /tmp/badging.txt; fi
           head -3 /tmp/badging.txt
@@ -55,7 +63,7 @@ jobs:
       # لا نشر عام تلقائي: بناء موقّع بمفتاح الريبو العام لا يُنشر للناس.
       # ينشر فقط عند تشغيل الـ workflow يدوياً، وبعد قرار عبيد في التوقيع (مفتاح خاص في Secrets).
       - name: Publish download link (Release)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.ref_name == github.event.repository.default_branch || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
