@@ -56,6 +56,7 @@ import sa.barq.app.lan.Peer
 import sa.barq.app.lan.QrPair
 import sa.barq.app.ui.InstallLockedDialog
 import sa.barq.app.ui.PcScreen
+import sa.barq.app.ui.QrScanActivity
 import sa.barq.app.ui.ShareTargetDialog
 import sa.barq.app.ui.InstalledApp
 import sa.barq.app.ui.ReceivedScreen
@@ -150,8 +151,12 @@ class MainActivity : ComponentActivity() {
                 }
                 is PairResult.Failed -> Toast.makeText(
                     this,
-                    if (r.reason == PairResult.Reason.BAD_CODE) "الرمز ليس رمز اقتران من برنامج برق على الحاسوب"
-                    else "الرمز صحيح، لكن ما قدرنا نوصل للحاسوب. تأكد أنهما على نفس الشبكة وأن جدار الحماية يسمح لبرق",
+                    if (r.reason == PairResult.Reason.BAD_CODE)
+                        "الرمز ليس رمز اقتران من برنامج برق على الحاسوب"
+                    else
+                        "الرمز صحيح، لكن ما فيش طريق بين الجوال والحاسوب.\n" +
+                            "وصّل الاتنين على نفس شبكة الواي فاي، أو شغّل هوت سبوت من الحاسوب ووصّل الجوال عليه، " +
+                            "وتأكد إن برق مفتوح على الحاسوب وإن جدار الحماية سامح له.",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -162,9 +167,10 @@ class MainActivity : ComponentActivity() {
         qrScanner.launch(
             ScanOptions()
                 .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt("وجّه الكاميرا إلى رمز QR على شاشة الحاسوب")
+                .setPrompt("")
                 .setBeepEnabled(false)
-                .setOrientationLocked(false)
+                .setOrientationLocked(true)
+                .setCaptureActivity(QrScanActivity::class.java)
         )
     }
 
