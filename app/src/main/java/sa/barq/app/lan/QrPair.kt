@@ -7,7 +7,16 @@ import java.net.URLDecoder
  *   barq://c?v=1&i=<id>&h=<ip1,ip2>&p=<port>
  * [id] معرّف الحاسوب، [hosts] عناوينه على الشبكة المحلية، [port] منفذ النقل.
  */
-data class PairTarget(val id: String, val hosts: List<String>, val port: Int)
+data class PairTarget(
+    val id: String,
+    val hosts: List<String>,
+    val port: Int,
+    /** شبكة الحاسوب (اختيارية، من إصدار الصيغة 2): اسم الشبكة وباسوردها. */
+    val ssid: String = "",
+    val pass: String = ""
+) {
+    val hasWifi: Boolean get() = ssid.isNotBlank()
+}
 
 /** نتيجة محاولة الاقتران — بتفصيل يكفي لتظهر للمستخدم سبب الفشل بدقة بدل رسالة واحدة مبهمة. */
 sealed class PairResult {
@@ -57,9 +66,9 @@ object QrPair {
             }
         }
 
-        // إصدار الصيغة: نقبل الغياب (1) ونرفض ما نعرفه مختلفاً
-        val version = params["v"]
-        if (version != null && version != "1") return null
+        // إصدار الصيغة: 1 (القديم) و2 (بيه حقول شبكة). الغياب يعني 1، وأي إصدار تاني نرفضه.
+        val version = params["v"] ?: "1"
+        if (version != "1" && version != "2") return null
 
         val hosts = (params["h"] ?: "").split(',')
             .map { it.trim() }
@@ -68,7 +77,13 @@ object QrPair {
         val port = params["p"]?.trim()?.toIntOrNull() ?: 0
         if (hosts.isEmpty() || port !in 1..65535) return null
 
-        return PairTarget((params["i"] ?: "").take(64), hosts, port)
+        return PairTarget(
+            id = (params["i"] ?: "").take(64),
+            hosts = hosts,
+            port = port,
+            ssid = (params["w"] ?: "").take(32).trim(),
+            pass = (params["k"] ?: "").take(63)
+        )
     }
 
     /** عنوان IPv4 يمكن الاتصال به فعلاً (لا 0.x ولا بث/محجوز). */

@@ -138,10 +138,12 @@ class LanEngine(context: Context) {
             return
         }
         pairPhase = PairPhase.CONNECTING
-        pairNote = "جارٍ الاتصال بالحاسوب…"
+        pairNote = if (target.hasWifi) "بندخل على شبكة الحاسوب «${target.ssid}»…" else "جارٍ الاتصال بالحاسوب…"
         pairedPeer = null
         if (!running) start(selfName)
         Thread({
+            // لو الرمز شايل شبكة، نطلب من النظام يدخل عليها الأول (موافقة واحدة من المستخدم)
+            val wifi = if (target.hasWifi) WifiSuggest.suggest(app, target.ssid, target.pass) else null
             val host = reachableHost(target)
             val confirmed = askIdentity(target, if (host == null) 900 else 1200)
             val peer = confirmed ?: host?.let {
@@ -159,13 +161,19 @@ class LanEngine(context: Context) {
             main.post {
                 pairedPeer = (result as? PairResult.Ok)?.peer
                 pairPhase = if (result is PairResult.Ok) PairPhase.PAIRED else PairPhase.FAILED
+                val wifiNote = wifi?.message?.takeIf { it.isNotBlank() }
                 pairNote = when {
                     result is PairResult.Ok && result.confirmed ->
-                        "تم الاقتران مع ${result.peer.name} — الحاسوب شايف جوالك الآن."
+                        "تم الاقتران مع ${result.peer.name} — الحاسوب شايف جوالك الآن." +
+                            (wifiNote?.let { " $it" } ?: "")
                     result is PairResult.Ok ->
-                        "وصلنا لمنفذ الحاسوب ${result.peer.host}، لكنه ما ردّ على نداء برق. لو ما اشتغل الإرسال، اسمح لبرق في جدار الحماية."
+                        "وصلنا لمنفذ الحاسوب ${result.peer.host}، لكنه ما ردّ على نداء برق. لو ما اشتغل الإرسال، اسمح لبرق في جدار الحماية." +
+                            (wifiNote?.let { " $it" } ?: "")
+                    wifi != null && wifi.ok ->
+                        "${wifi.message} ولو الحاسوب على نفس الشبكة، اضغط «مسح رمز QR» تاني بعد الموافقة."
                     else ->
-                        "الرمز صحيح، لكن ما فيش طريق بين الجوال والحاسوب. وصّل الاتنين على نفس شبكة الواي فاي، أو شغّل هوت سبوت من الحاسوب ووصّل الجوال عليه، وتأكد إن برق مفتوح على الحاسوب وإن جدار الحماية سامح له."
+                        "الرمز صحيح، لكن ما فيش طريق بين الجوال والحاسوب. وصّل الاتنين على نفس شبكة الواي فاي، أو شغّل هوت سبوت من الحاسوب ووصّل الجوال عليه، وتأكد إن برق مفتوح على الحاسوب وإن جدار الحماية سامح له." +
+                            (wifiNote?.let { "\n$it" } ?: "")
                 }
                 peers = book.snapshot()
                 done(result)

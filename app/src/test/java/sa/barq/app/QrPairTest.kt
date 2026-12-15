@@ -40,7 +40,9 @@ class QrPairTest {
     fun rejectsBadPortAndVersion() {
         assertNull(QrPair.parse("barq://c?v=1&h=192.168.1.5&p=0"))
         assertNull(QrPair.parse("barq://c?v=1&h=192.168.1.5&p=70000"))
-        assertNull(QrPair.parse("barq://c?v=2&h=192.168.1.5&p=8990"))
+        assertNull(QrPair.parse("barq://c?v=3&h=192.168.1.5&p=8990"))
+        // الإصدار 2 مقبول (بيه حقول شبكة اختيارية)
+        assertNotNull(QrPair.parse("barq://c?v=2&h=192.168.1.5&p=8990"))
         // غياب v يعني الإصدار 1
         assertNotNull(QrPair.parse("barq://c?h=192.168.1.5&p=8990"))
     }
@@ -60,5 +62,34 @@ class QrPairTest {
         assertFalse(QrPair.isIPv4("192.168.1.256"))
         assertFalse(QrPair.isIPv4("192.168.1.a"))
         assertFalse(QrPair.isIPv4(""))
+    }
+
+    @Test
+    fun readsWifiQr() {
+        val t = QrPair.parse("barq://c?v=2&i=ab12cd34ef56ab78&h=192.168.137.1&p=8990&w=Barq-PC&k=Secret123")
+        assertNotNull(t)
+        assertEquals(listOf("192.168.137.1"), t!!.hosts)
+        assertEquals("Barq-PC", t.ssid)
+        assertEquals("Secret123", t.pass)
+        assertTrue(t.hasWifi)
+    }
+
+    @Test
+    fun v2WithoutWifiIsStillValid() {
+        val t = QrPair.parse("barq://c?v=2&i=aa&h=10.0.0.5&p=8990")
+        assertNotNull(t)
+        assertFalse(t!!.hasWifi)
+    }
+
+    @Test
+    fun oldV1HasNoWifi() {
+        val t = QrPair.parse("barq://c?v=1&i=aa&h=10.0.0.5&p=8990")
+        assertNotNull(t)
+        assertFalse(t!!.hasWifi)
+    }
+
+    @Test
+    fun rejectsUnknownVersion() {
+        assertNull(QrPair.parse("barq://c?v=3&i=aa&h=10.0.0.5&p=8990"))
     }
 }
